@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+*.torrent
+data/*.sqlite3
+data/*.sqlite3-*
+data/**/*.sqlite3
+data/**/*.sqlite3-*
+frontend/node_modules/
+frontend/dist/
+frontend/.npm-cache/
+data/peers/*
+!data/peers/.gitkeep
