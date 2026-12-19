@@ -1,0 +1,1 @@
+"""Frontend HTTP API package."""
