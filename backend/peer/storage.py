@@ -83,13 +83,32 @@ class ChunkStorage:
             self._atomic(self.directory(file_id) / f"{chunk_id}.chunk", data)
             self.available[file_id].add(chunk_id)
 
+    def prune_missing(self):
+        """Forget chunks/files deleted from disk outside the peer; returns file IDs removed entirely."""
+        removed = []
+        with self.lock:
+            for fid in list(self.files):
+                directory = self.root / fid
+                if not (directory / "metadata.json").is_file():
+                    del self.files[fid]
+                    self.available.pop(fid, None)
+                    removed.append(fid)
+                    continue
+                self.available[fid] = {i for i in self.available[fid] if (directory / f"{i}.chunk").is_file()}
+        return removed
+
     def read(self, file_id, chunk_id):
         with self.lock:
             if chunk_id not in self.available.get(file_id, ()):
                 raise ValueError("chunk not available")
             metadata = self.metadata(file_id)
-            with (self.directory(file_id) / f"{chunk_id}.chunk").open("rb") as stream:
-                data = stream.read(metadata["chunk_size"] + 1)
+            try:
+                with (self.directory(file_id) / f"{chunk_id}.chunk").open("rb") as stream:
+                    data = stream.read(metadata["chunk_size"] + 1)
+            except OSError as exc:
+                # Deleted or unreadable on disk: stop advertising it at the next announce.
+                self.available[file_id].discard(chunk_id)
+                raise ValueError("local chunk is missing") from exc
             if len(data) != chunk_length(metadata, chunk_id) or sha256_bytes(data) != metadata["chunk_hashes"][chunk_id]:
                 self.available[file_id].discard(chunk_id)
                 raise ValueError("local chunk is corrupt")
