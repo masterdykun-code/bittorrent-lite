@@ -11,3 +11,6 @@ frontend/dist/
 frontend/.npm-cache/
 data/peers/*
 !data/peers/.gitkeep
+
+# Course PDFs (copyrighted, large): keep local only
+docs/references/
