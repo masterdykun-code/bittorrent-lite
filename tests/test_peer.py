@@ -209,6 +209,35 @@ class PeerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "assembled file"):
             assemble(storage, wrong)
 
+    def test_chunks_deleted_on_disk_stop_being_announced(self):
+        a, b = self.node("seed-a"), self.node("seed-b")
+        source = self.source()
+        metadata = a.seed(source)
+        b.seed(source)
+        fid = metadata["file_id"]
+        directory = b.storage.directory(fid)
+        # One chunk removed: a failed read stops advertising it instead of raising FileNotFoundError forever.
+        (directory / "0.chunk").unlink()
+        with self.assertRaises(ValueError):
+            b.storage.read(fid, 0)
+        self.assertNotIn(0, b.storage.chunks(fid))
+        (directory / "1.chunk").unlink()
+        self.assertEqual(b.storage.prune_missing(), [])
+        self.assertNotIn(1, b.storage.chunks(fid))
+        # Whole file folder removed: the next heartbeat forgets it and leaves the tracker.
+        for path in directory.iterdir():
+            path.unlink()
+        directory.rmdir()
+        b.heartbeat_wakeup.set()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            peers = {p["peer_id"] for p in a.tracker_request("/peers?file_id=" + fid)["peers"]}
+            if peers == {"seed-a"} and fid not in {m["file_id"] for m in b.storage.all_metadata()}:
+                break
+            time.sleep(0.05)
+        self.assertEqual(peers, {"seed-a"})
+        self.assertEqual(b.storage.all_metadata(), [])
+
     def test_empty_file_and_malformed_request_do_not_kill_workers(self):
         a, b = self.node("seed"), self.node("leecher")
         metadata = a.seed(self.source(0))

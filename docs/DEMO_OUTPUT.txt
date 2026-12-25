@@ -1,0 +1,129 @@
+FRONTEND DEMO — 2026-12-01
+
+Thay hero/slogan/stat cards bằng giao diện bảng: Tệp chia sẻ, Tải xuống,
+Peer & cấu hình. Peer ID/Web/TCP luôn ở header. Nguồn peer theo tệp,
+lọc chunk, local chunk màu xanh, hash trong mục mở rộng.
+Tạo download tự mở tiến độ; đủ chunk thì có thể ghép/verify local để lưu.
+Không tự tải metadata sau seed; dùng nút Lưu .torrent khi cần.
+
+Kiểm chứng:
+- npm.cmd run build: thành công, Vite 7.3.8, 32 modules.
+- React renderToStaticMarkup qua Vite SSR: selected file/local chunk row,
+  runtime settings, verified-only export và chunk ranges đều đạt.
+- python -m unittest tests.test_full_api -v: 1 test, 3.100s, OK.
+  Upload → TCP download → export file thật vẫn hoạt động.
+- SSR harness ban đầu đóng server trong lúc dep-scan còn chạy; đã chạy lại
+  với optimizeDeps.noDiscovery=true, hoàn tất sạch. Đây là cấu hình harness,
+  không phải thay đổi vite.config.js của project.
+
+Không sửa backend/API, không push/deploy. Chưa kiểm tra thao tác/hiển thị
+trong browser thật vì phiên này không có browser automation tool.
+
+--- KẾT QUẢ TRƯỚC ĐÓ ---
+BITTORRENT-LITE — BẢN CẢI TIẾN DỄ DEMO / DỄ BẢO VỆ (2026-11-30)
+
+Lệnh: python -m unittest discover -s tests -v
+Ran 32 tests in 44.112s
+OK
+
+7 tình huống bổ sung:
+- CLI từ chối cấu hình sai trước khi khởi động.
+- Timeout thay đổi qua TrackerSettings; response heartbeat phản ánh cấu hình.
+- Queue đầy từ chối kết nối, không tạo thêm worker; server phục vụ tiếp được.
+- Downloader phát hiện nguồn xuất hiện muộn, dùng số worker/strategy được chọn.
+- Node áp dụng heartbeat ngắn tracker đề nghị mà không bị false expiry.
+- TCP trao đổi hai chiều thật làm credit và rate phục hồi.
+- Tracker restart, peer tự đăng ký lại metadata/availability qua heartbeat.
+
+Demo từng module (port ngẫu nhiên, storage tạm):
+python -m scripts.demo_module student1 --log-level WARNING
+  Chunk 1 sources: A, B; concurrent announces accepted
+  PASS Student 1: metadata, concurrent registry, chunk lookup,
+  periodic TTL cleanup and leave
+
+python -m scripts.demo_module student2 --log-level WARNING
+  workers=2, peak_active=2, queued=0, queue_capacity=4, accepted=4, rejected=0
+  probe-client uploaded=902144, downloaded=0, rate=524288, reason=credit_deficit
+  PASS Student 2: TCP upload, dispatcher/workers, disk bytes, rate drops
+
+python -m scripts.demo_module student3 --log-level WARNING
+  completed_chunks=3/3, sources={b-seed:1,a-seed:2}, retries=1, verified=true
+  PASS Student 3: source discovery, parallel TCP, failover, chunk/final hash
+
+Demo nhiều tiến trình chạy lại sau cải tiến:
+python -m scripts.demo_full_system
+  A registered 2097289 bytes, 9 chunks
+  SHA-256=223b3629b584368227e740b511eef7b4c2301af3fb89fc431a83cbc0bbc5bbcd
+  B completed and now seeds: {"peer-a": 9}
+  A process terminated; C must use remaining source B
+  C completed from B: {"peer-b": 9} retries: 5
+  Tracker pruned A; active: ["peer-b", "peer-c"]
+  PASS: 4 independent processes, TCP transfer, reseeding, failover, TTL, hash
+
+Frontend build: npm.cmd run build, Vite 7.3.8, 32 modules, 893ms, thành công.
+CLI --help cho tracker, headless node và web backend đều phản ánh cờ mới.
+Không commit/push/deploy. Chưa xác nhận browser automation hoặc ba máy LAN.
+Tài liệu đọc/sửa module: docs/MODULE_GUIDE.md.
+
+--- KẾT QUẢ BẢN TRƯỚC ĐỂ ĐỐI CHIẾU ---
+BITTORRENT-LITE — KẾT QUẢ KIỂM THỬ LOCAL CẢ 3 MODULE
+Ngày chạy: 2026-11-29. Không commit/push Git, không deploy hosting.
+
+1. PYTHON TESTS
+Lệnh: python -m unittest discover -s tests -v
+Ran 25 tests in 33.950s
+OK
+
+Bao gồm:
+- Metadata: file rỗng, đúng biên chunk, chunk cuối, SHA-256.
+- Tracker: registry đồng thời, heartbeat refresh/timeout, cleanup nền,
+  API lỗi, conflict, SQLite phục hồi metadata mà không phục hồi peer cũ.
+- Uploader: TCP thật, malformed request không làm chết worker,
+  giới hạn rate thực tế, byte-credit và reservation dùng chung.
+- Downloader: đa nguồn, 4 luồng cùng chạy (barrier trước TCP fetch),
+  từ chối payload sai hash, nguồn chết, ngắt giữa payload rồi đổi nguồn,
+  partial leecher phục vụ chunk, cancel/resume, chunk hỏng sau restart,
+  hash toàn file sai dù hash từng chunk đúng.
+- Backend: upload binary thật, TCP download, export output đúng từng byte,
+  directory gateway, static serving/path traversal, unavailable tracker,
+  cross-origin POST bị từ chối.
+
+2. FRONTEND BUILD
+Lệnh: npm.cmd run build (trong frontend/)
+vite v7.3.8 building client environment for production
+32 modules transformed
+dist/index.html                  0.39 kB | gzip 0.29 kB
+dist/assets/index-DchQNJhw.js   235.80 kB | gzip 73.91 kB
+built in 781ms
+Ghi chú: hash/tên asset thay đổi khi sửa frontend.
+
+3. DEMO FOUR-PROCESS THỰC TẾ
+Lệnh: python -m scripts.demo_full_system
+
+A registered 2097289 bytes, 9 chunks,
+SHA-256=7364a5703280df82c9cbd7c868555fd19be07e0ee143fbaeef65af795fe67344
+B completed and now seeds: {"peer-a": 9}
+A process terminated; C must use remaining source B
+C completed from B: {"peer-b": 9} retries: 5
+Tracker pruned A; active: ["peer-b", "peer-c"]
+PASS: 4 independent processes, real TCP transfer, reseeding, source failover,
+TTL and final hash
+
+Source ngẫu nhiên nên hash thay đổi ở các lần chạy sau. Seeder A bị terminate
+đột ngột nên directory còn quảng bá A cho tới khi hết TTL. C thử nguồn lỗi
+và lấy dữ liệu từ B. Output C được đối chiếu từng byte và SHA-256 với nguồn.
+
+4. LAUNCHER/UI HTTP SMOKE
+Launcher: scripts.run_swarm.main(), kiểm tra HTTP từ thread rồi interrupt main.
+peer-a: http://127.0.0.1:8080
+peer-a HTML/CSS/node/downloads HTTP checks PASS
+peer-b: http://127.0.0.1:8081
+peer-b HTML/CSS/node/downloads HTTP checks PASS
+peer-c HTML/CSS/node/downloads HTTP checks PASS
+Swarm launcher started and cleaned up all owned processes: PASS
+
+5. GIỚI HẠN
+Đã kiểm thử local qua loopback với TCP/HTTP thật và các subprocess riêng.
+Chưa kiểm thử ba máy vật lý/LAN/firewall, chưa browser automation trong phiên
+này vì không có browser tool. Build + HTTP checks không khẳng định đã kiểm tra
+toàn bộ hiển thị/tương tác trình duyệt. Hướng dẫn test thủ công ở WEB_DEMO.md.

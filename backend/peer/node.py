@@ -95,6 +95,12 @@ class PeerNode:
     def _heartbeat(self):
         while not self.stop_event.is_set():
             self.heartbeat_wakeup.clear()
+            for file_id in self.storage.prune_missing():
+                LOG.info("action=file_removed file=%s reason=deleted_on_disk", file_id)
+                try:
+                    self.tracker_request("/leave", {"file_id": file_id, "peer_id": self.peer_id})
+                except (OSError, ValueError) as exc:
+                    LOG.warning("Leave deferred: %s", exc)
             for metadata in self.storage.all_metadata():
                 self.announce(metadata["file_id"])
             self.heartbeat_wakeup.wait(self.heartbeat_interval)

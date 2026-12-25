@@ -1,0 +1,49 @@
+**BITTORRENT-LITE — TEAM DEVELOPMENT RULES (v1)**
+
+Team mình thống nhất quy chuẩn để 3 module có thể tích hợp độc lập:
+
+**1. Technology Stack**
+- Python 3.11+
+- Tracker: HTTP + JSON, port 8000
+- Peer transfer: TCP Socket
+- Chunk size: 256 KiB
+- SHA-256 để kiểm tra toàn vẹn dữ liệu
+- Multithreading cho peer server và downloader
+
+**2. Module Ownership**
+- Student 1: `tracker/` — metadata, registry, HTTP API, heartbeat, peer cleanup.
+- Student 2: `peer/server.py` — TCP uploader, dispatcher/worker, throttling.
+- Student 3: `peer/client.py` — parallel downloader, integrity verification, retry, reassembly.
+- `common/` là phần dùng chung, thay đổi phải được cả nhóm thống nhất.
+
+**3. Shared Protocol**
+- Metadata dùng định dạng JSON `.torrent` riêng của project.
+- Chunk ID bắt đầu từ 0.
+- `file_id` = SHA-256 toàn bộ file.
+- Tracker endpoints: `/files`, `/announce`, `/peers`, `/leave`, `/health`.
+- Peer protocol: newline-terminated JSON header + raw binary payload.
+- Heartbeat mỗi 5 giây, peer timeout 15 giây.
+- Tất cả module phải tuân thủ `docs/API_CONTRACT.md`.
+
+**4. Git Rules**
+- Student 1: `feature/tracker`
+- Student 2: `feature/peer-server`
+- Student 3: `feature/peer-client`
+- Chỉ merge vào `main` khi code chạy và test thành công.
+- Không tự ý đổi API, cấu trúc JSON, chunk size hoặc protocol.
+
+**5. Integration Requirements**
+- Tracker không lưu hoặc truyền nội dung file.
+- Uploader hỗ trợ nhiều kết nối đồng thời.
+- Downloader tải nhiều chunk song song và kiểm tra hash.
+- Leecher tải được chunk mới phải có khả năng chia sẻ chunk đó.
+- Khi peer chết, downloader phải thử nguồn khác.
+- Kết quả cuối phải có SHA-256 giống file gốc.
+
+**6. Definition of Done**
+Mỗi module cần có source code, hướng dẫn chạy, test, log minh họa và demo hoạt động với các module còn lại.
+
+Ưu tiên hoàn thiện chức năng cơ bản trước, sau đó mới bổ sung tối ưu hiệu năng và các tính năng nâng cao.
+
+
+link git: https://github.com/masterdykun-code/bittorrent-lite
