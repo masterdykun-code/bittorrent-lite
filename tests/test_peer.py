@@ -189,6 +189,27 @@ class PeerTests(unittest.TestCase):
         self.wait(resumed)
         self.assertEqual(sum(resumed.snapshot()["sources"].values()), 6)
 
+    def test_download_recovers_from_previously_cached_filename_conflict(self):
+        source = self.source(CHUNK_SIZE + 1)
+        metadata = self.node("seed").seed(source)
+        file_id = metadata["file_id"]
+        # Simulate a peer that saved a renamed file before its registration was rejected.
+        cached = ChunkStorage(self.root / "leecher")
+        cached.add_metadata(dict(metadata, file_name="renamed.bin"))
+        cached.put(file_id, 0, source.read_bytes()[:CHUNK_SIZE])
+
+        leecher = self.node("leecher")
+        job = leecher.download(file_id)
+        self.wait(job)
+        self.assertEqual(job.output.read_bytes(), source.read_bytes())
+        self.assertEqual(job.snapshot()["sources"], {"seed": 1})
+        restored = ChunkStorage(self.root / "leecher")
+        self.assertEqual(restored.metadata(file_id), metadata)
+        self.assertEqual(restored.chunks(file_id), [0, 1])
+        with self.assertRaisesRegex(ValueError, "conflicting local metadata"):
+            restored.add_metadata(dict(metadata, chunk_hashes=["0" * 64, metadata["chunk_hashes"][1]]),
+                                  from_tracker=True)
+
     def test_storage_restart_filters_corruption_and_assembler_checks_full_hash(self):
         metadata = generate_metadata(self.source(CHUNK_SIZE + 1))
         storage = ChunkStorage(self.root / "storage")

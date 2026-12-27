@@ -15,7 +15,7 @@ from backend.peer.storage import ChunkStorage
 from backend.peer.server import PeerServer
 from backend.peer.throttling import TitForTat
 from backend.peer.downloader import DownloadJob
-from backend.tracker.metadata import generate_metadata, require_id
+from backend.tracker.metadata import APIError, generate_metadata, require_id
 
 LOG = logging.getLogger("peer.node")
 
@@ -58,7 +58,7 @@ class PeerNode:
                     message = json.load(exc).get("error", str(exc))
                 except ValueError:
                     message = str(exc)
-            raise ValueError(message) from exc
+            raise APIError(exc.code, message) from exc
         except URLError as exc:
             raise OSError("Tracker unavailable: " + str(exc.reason)) from exc
 
@@ -69,14 +69,14 @@ class PeerNode:
         self.server.start()
         self.heartbeat_thread.start()
 
-    def announce(self, file_id):
+    def announce(self, file_id, *, metadata_registered=False):
         # Serialize announcements so a stale list cannot overwrite newly received chunks.
         with self.announce_lock:
             if self.stop_event.is_set():
-                return
+                return False
             try:
-                metadata = self.storage.metadata(file_id)
-                self.tracker_request("/files", metadata)
+                if not metadata_registered:
+                    self.tracker_request("/files", self.storage.metadata(file_id))
                 response = self.tracker_request("/announce", {"file_id": file_id, "peer_id": self.peer_id,
                                      "port": self.server.port, "chunks": self.storage.chunks(file_id)})
                 interval = positive_seconds(response["heartbeat_interval"])
@@ -88,9 +88,11 @@ class PeerNode:
                     self.heartbeat_wakeup.set()
                 self.peer_timeout = timeout
                 self.last_tracker_error = None
+                return True
             except (OSError, ValueError) as exc:
                 self.last_tracker_error = str(exc)
                 LOG.warning("Announce deferred: %s", exc)
+                return False
 
     def _heartbeat(self):
         while not self.stop_event.is_set():
@@ -105,13 +107,30 @@ class PeerNode:
                 self.announce(metadata["file_id"])
             self.heartbeat_wakeup.wait(self.heartbeat_interval)
 
-    def seed(self, path):
+    def seed(self, path, *, require_announcement=False):
         metadata = generate_metadata(path)
-        self.storage.add_metadata(metadata)
+        # Reject conflicting metadata before it can block a later download of the original file.
+        try:
+            self.tracker_request("/files", metadata)
+            registered = True
+        except APIError as exc:
+            if exc.status != 409:
+                raise
+            raise APIError(409, f"Không thể chia sẻ {metadata['file_name']}. "
+                           "Tracker đã đăng ký tệp có cùng nội dung nhưng khác tên hoặc thông tin chunk. "
+                           "Hãy chọn tệp đã đăng ký trong danh sách để tải.") from exc
+        except OSError:
+            # Keep offline seeds available for the next heartbeat.
+            registered = False
+
+        self.storage.add_metadata(metadata, from_tracker=registered)
         with Path(path).open("rb") as source:
             for chunk_id in range(len(metadata["chunk_hashes"])):
                 self.storage.put(metadata["file_id"], chunk_id, source.read(CHUNK_SIZE))
-        self.announce(metadata["file_id"])
+        published = self.announce(metadata["file_id"], metadata_registered=registered)
+        if require_announcement and not published:
+            raise APIError(502, "Đã lưu tệp trên peer này nhưng chưa xác nhận được nguồn với tracker. "
+                           "Peer sẽ thử lại khi gửi heartbeat.")
         return metadata
 
     def download(self, file_id, workers=None, retry_timeout=None):
@@ -121,7 +140,7 @@ class PeerNode:
             if existing and existing.thread.is_alive():
                 return existing
             metadata = self.tracker_request("/files?file_id=" + file_id)
-            self.storage.add_metadata(metadata)
+            self.storage.add_metadata(metadata, from_tracker=True)
             job = DownloadJob(self, metadata, self.settings.download_workers if workers is None else workers,
                               self.settings.retry_timeout if retry_timeout is None else retry_timeout, self.settings.strategy)
             self.jobs[file_id] = job
@@ -197,6 +216,8 @@ def main():
             pass
     except KeyboardInterrupt:
         pass
+    except APIError as exc:
+        parser.exit(1, f"{exc}\n")
     finally:
         node.close()
 

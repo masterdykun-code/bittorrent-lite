@@ -12,6 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 from backend.api.routes import downloads, files, peers
 from backend.api.services.peer_controller import PeerController
+from backend.tracker.metadata import APIError
 from backend.tracker.registry import open_registry
 from backend.tracker.server import TrackerServer
 from backend.common.config import add_peer_arguments, peer_settings_from_args, configure_logging
@@ -63,6 +64,8 @@ class Handler(BaseHTTPRequestHandler):
             self.route(method)
         except (TimeoutError, ConnectionError):
             LOG.warning("Client disconnected or timed out")
+        except APIError as exc:
+            self.reply(exc.status, {"error": str(exc)})
         except (ValueError, KeyError) as exc:
             self.reply(400, {"error": str(exc)})
         except OSError:

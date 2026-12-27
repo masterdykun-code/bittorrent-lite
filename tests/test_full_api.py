@@ -47,6 +47,23 @@ class FullAPITests(unittest.TestCase):
                 status, metadata = call(1, "/api/upload?name=example.bin", data, raw=True)
                 self.assertEqual(status, 201)
                 self.assertEqual(metadata["file_id"], sha256_bytes(data))
+
+                # A rejected alias must not leave metadata that blocks the original download.
+                alias = Path(directory) / "renamed.bin"
+                alias.write_bytes(data)
+                with self.assertRaises(HTTPError) as caught:
+                    call(2, "/api/upload?name=renamed.bin", data, raw=True)
+                with caught.exception as response:
+                    self.assertEqual(response.code, 409)
+                    self.assertIn("renamed.bin", json.load(response)["error"])
+                with self.assertRaises(HTTPError) as caught:
+                    call(2, "/api/seed", {"path": str(alias)})
+                with caught.exception as response:
+                    self.assertEqual(response.code, 409)
+                self.assertEqual(call(2, "/api/node")[1]["files"], [])
+                sources = call(2, "/api/peers?file_id=" + metadata["file_id"])[1]["peers"]
+                self.assertEqual([peer["peer_id"] for peer in sources], ["api-peer-0"])
+
                 self.assertEqual(call(2, "/api/downloads", {"file_id": metadata["file_id"]})[0], 202)
                 deadline = time.monotonic() + 15
                 while time.monotonic() < deadline:
@@ -56,6 +73,7 @@ class FullAPITests(unittest.TestCase):
                     time.sleep(0.1)
                 self.assertEqual(state["status"], "completed", state)
                 self.assertEqual(state["workers"], 2)
+                self.assertEqual(state["sources"], {"api-peer-0": len(metadata["chunk_hashes"])})
                 url = f"http://127.0.0.1:{servers[2].server_port}/api/downloads/file?file_id={metadata['file_id']}"
                 with urlopen(url, timeout=5) as response:
                     self.assertEqual(response.read(), data)

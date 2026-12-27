@@ -8,7 +8,7 @@ from pathlib import Path
 
 from backend.common.hashing import sha256_bytes
 from backend.common.models import chunk_length
-from backend.tracker.metadata import validate_metadata, require_id
+from backend.tracker.metadata import require_id, validate_metadata, validate_stored_metadata
 
 
 class ChunkStorage:
@@ -28,21 +28,29 @@ class ChunkStorage:
         require_id(file_id)
         return self.root / file_id
 
-    def add_metadata(self, metadata):
+    def add_metadata(self, metadata, *, from_tracker=False):
         validate_metadata(metadata)
         fid = metadata["file_id"]
         with self.lock:
-            if fid in self.files:
-                if self.files[fid] != metadata:
-                    raise ValueError("conflicting local metadata")
+            current = self.files.get(fid)
+            if current == metadata:
                 return
+            if current is not None:
+                # An older peer may have cached a rejected filename. Keep verified chunks
+                # only if the tracker agrees on the entire content and chunk layout.
+                if not from_tracker or dict(current, file_name=metadata["file_name"]) != metadata:
+                    raise ValueError("conflicting local metadata")
             directory = self.directory(fid)
             directory.mkdir(exist_ok=True)
             path = directory / "metadata.json"
-            if path.exists() and json.loads(path.read_text(encoding="utf-8")) != metadata:
-                raise ValueError("conflicting persisted metadata")
+            if path.exists():
+                stored = json.loads(path.read_text(encoding="utf-8"))
+                if stored != (current or metadata) and validate_stored_metadata(stored, fid) is not None:
+                    raise ValueError("conflicting persisted metadata")
             self._atomic(path, json.dumps(metadata, ensure_ascii=False).encode("utf-8"))
             self.files[fid] = copy.deepcopy(metadata)
+            if current is not None:
+                return
             self.available[fid] = set()
             for i, digest in enumerate(metadata["chunk_hashes"]):
                 part = directory / f"{i}.chunk"

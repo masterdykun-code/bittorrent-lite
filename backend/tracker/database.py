@@ -5,8 +5,7 @@ import sqlite3
 import threading
 from pathlib import Path
 
-from backend.tracker.metadata import APIError
-from backend.tracker.metadata import validate_metadata
+from backend.tracker.metadata import APIError, validate_metadata, validate_stored_metadata
 
 
 class MetadataDatabase:
@@ -25,23 +24,32 @@ class MetadataDatabase:
             rows = self.connection.execute("SELECT file_id, metadata FROM files").fetchall()
             result = {}
             for file_id, payload in rows:
-                metadata = validate_metadata(json.loads(payload))
-                if metadata["file_id"] != file_id:
-                    raise ValueError("database file_id does not match metadata")
-                result[file_id] = metadata
+                metadata = validate_stored_metadata(json.loads(payload), file_id)
+                if metadata is not None:
+                    result[file_id] = metadata
             return result
 
     def save(self, metadata):
         validate_metadata(metadata)
         with self.lock, self.connection:
-            row = self.connection.execute("SELECT metadata FROM files WHERE file_id = ?",
-                                          (metadata["file_id"],)).fetchone()
-            if row is not None:
-                if json.loads(row[0]) != metadata:
-                    raise APIError(409, "file_id already registered with different metadata")
+            file_id = metadata["file_id"]
+            row = self.connection.execute("SELECT metadata FROM files WHERE file_id = ?", (file_id,)).fetchone()
+            if row is None:
+                self.connection.execute("INSERT INTO files (file_id, metadata) VALUES (?, ?)",
+                                        (file_id, json.dumps(metadata, ensure_ascii=False)))
                 return
-            self.connection.execute("INSERT INTO files (file_id, metadata) VALUES (?, ?)",
-                                    (metadata["file_id"], json.dumps(metadata, ensure_ascii=False)))
+            stored = json.loads(row[0])
+            if stored == metadata:
+                return
+            if validate_stored_metadata(stored, file_id) is not None:
+                raise APIError(409, "file_id already registered with different metadata")
+            # Only replace the exact legacy record we inspected.
+            updated = self.connection.execute(
+                "UPDATE files SET metadata = ? WHERE file_id = ? AND metadata = ?",
+                (json.dumps(metadata, ensure_ascii=False), file_id, row[0]),
+            )
+            if updated.rowcount != 1:
+                raise APIError(409, "file_id already registered with different metadata")
 
     def close(self):
         with self.lock:

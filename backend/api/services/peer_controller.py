@@ -30,7 +30,7 @@ class PeerController:
     def seed(self, path):
         if self.node is None:
             raise ValueError("Local peer is not enabled")
-        return self.node.seed(path)
+        return self.node.seed(path, require_announcement=True)
 
     def start_download(self, file_id):
         if self.node is None:

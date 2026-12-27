@@ -32,6 +32,29 @@ class MetadataTests(unittest.TestCase):
 
 
 class PersistenceTests(unittest.TestCase):
+    def test_legacy_single_chunk_mismatch_can_be_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "sample.bin"
+            source.write_bytes(b"a")
+            valid = generate_metadata(source)
+            invalid = dict(valid, chunk_hashes=[hashlib.sha256(b"b").hexdigest()])
+            db_path = Path(directory) / "tracker.sqlite3"
+            _, database = open_registry(db_path)
+            try:
+                with database.connection:
+                    database.connection.execute("INSERT INTO files (file_id, metadata) VALUES (?, ?)",
+                                                (valid["file_id"], json.dumps(invalid)))
+            finally:
+                database.close()
+
+            registry, database = open_registry(db_path)
+            try:
+                self.assertNotIn(valid["file_id"], registry.files)
+                self.assertTrue(registry.register(valid))
+                self.assertEqual(database.load()[valid["file_id"]], valid)
+            finally:
+                database.close()
+
     def test_restart_restores_metadata_but_not_peers(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "source.bin"
@@ -148,6 +171,18 @@ class HTTPTests(unittest.TestCase):
         with patch.object(TrackerServer, "server_bind", side_effect=OSError("bind failed")):
             with self.assertRaisesRegex(OSError, "bind failed"):
                 TrackerServer(("127.0.0.1", 0))
+
+    def test_single_chunk_hash_mismatch_rejected_before_registration(self):
+        for size in (1, CHUNK_SIZE):
+            with self.subTest(size=size):
+                digest = hashlib.sha256(b"a" * size).hexdigest()
+                metadata = dict(self.metadata, file_size=size, file_id=digest, chunk_hashes=[digest])
+                invalid = dict(metadata, chunk_hashes=[hashlib.sha256(b"b" * size).hexdigest()])
+                status, body = self.request("/files", invalid)
+                self.assertEqual(status, 400)
+                self.assertIn("chunk_hashes[0]", body["error"])
+                self.assertEqual(self.request("/files?file_id=" + digest)[0], 404)
+                self.assertEqual(self.request("/files", metadata)[0], 201)
 
     def test_validation_and_conflict(self):
         self.assertEqual(self.announce()[0], 404)

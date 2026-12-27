@@ -12,6 +12,10 @@ class APIError(ValueError):
         super().__init__(message)
 
 
+class SingleChunkHashMismatch(ValueError):
+    """A single chunk contains the entire file and must have the same digest."""
+
+
 def require_id(value, name="file_id"):
     if name == "file_id":
         if not isinstance(value, str) or len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
@@ -43,7 +47,19 @@ def validate_metadata(value):
             raise ValueError("hashes must be lowercase SHA-256 hex strings")
     if size == 0 and value["file_id"] != hashlib.sha256(b"").hexdigest():
         raise ValueError("empty file must have the SHA-256 of empty bytes")
+    if len(hashes) == 1 and hashes[0] != value["file_id"]:
+        raise SingleChunkHashMismatch("Tệp chỉ có một chunk nên file_id phải trùng với chunk_hashes[0].")
     return value
+
+
+def validate_stored_metadata(value, file_id):
+    """Allow a valid registration to replace a single-chunk mismatch saved by older versions."""
+    if not isinstance(value, dict) or value.get("file_id") != file_id:
+        raise ValueError("stored file_id does not match metadata")
+    try:
+        return validate_metadata(value)
+    except SingleChunkHashMismatch:
+        return None
 
 
 def generate_metadata(path):
